@@ -3,7 +3,7 @@
 PWA pessoal do plano de treino do Pedro, feito para **substituir a planilha `acompanhamento-12-semanas.xlsx`** no celular (Android), com **funcionamento offline**, login pessoal e sincronização em segundo plano na nuvem.
 
 - **Stack:** Next.js 16 (export estático) + React 19 + TypeScript, `motion` para animações, Dexie (IndexedDB) como fonte de dados no aparelho, Supabase (Auth + Postgres + Storage privado) apenas para sincronizar.
-- **Visual:** tema escuro `#111111` / `#FFFFFF` com detalhe `#FF9000`, seguro para `prefers-reduced-motion`, transparência e contraste.
+- **Visual:** tema escuro `#111111` / `#FFFFFF` com detalhe `#FF9000` e tipografia **Inter** (variável, hospedada no próprio app). Botões, chips e ícones ativos, o quadro de progresso, o calendário de constância e o mapa muscular usam **glassmorphism laranja** (vidro translúcido com brilho, borda clara e desfoque do fundo); seguro para `prefers-reduced-motion`, transparência e contraste.
 - **Instalação:** funciona como app instalado no Android (Chrome → menu ⋮ → **Instalar app**) e também no iPhone (Safari → Compartilhar → **Adicionar à Tela de Início**).
 
 ---
@@ -114,6 +114,7 @@ src/
   lib/            catálogo do plano, progressão e projeções, IndexedDB (Dexie), Supabase, sincronização, PWA, formatadores, tipos e hooks
 public/
   icons/          ícones do PWA (gerados por scripts/make_icons.py)
+  fonts/          Inter variável (latin e latin-ext) + licença OFL
   exercises/      animações e quadros de referência em WebP (derivados do Open Exercises Dataset)
   manifest.webmanifest
 scripts/
@@ -143,6 +144,7 @@ tests/
 
 - **Animações e quadros de referência dos exercícios:** [Open Exercises Dataset](https://github.com/laurentwu/open-exercises-dataset), de **Laurent Wu**, licenciado sob [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). As mídias foram adaptadas (recortadas e convertidas para WebP) e os quadros de referência não são fotos reais das máquinas da academia do Pedro. O crédito aparece no próprio app, nas fichas dos exercícios e na aba **Ajustes → Sobre**.
 - **Ícones da interface:** [lucide](https://lucide.dev) (licença ISC).
+- **Tipografia:** [Inter](https://rsms.me/inter/), de Rasmus Andersson, licenciada sob a [SIL Open Font License 1.1](https://openfontlicense.org) (arquivos em `public/fonts/`). A fonte e a ideia do vidro laranja foram inspiradas no visual do [BoardUI](https://www.boardui.com/pt-br); nenhum código ou ativo do BoardUI é usado no app.
 - **Bibliotecas:** Next.js, React, motion, Dexie, Supabase JS (regras e licenças de cada projeto).
 - **Design e animações:** princípios dos guias de design/engenharia da Apple e das skills públicas de Emil Kowalski usadas como referência de movimento e interação.
 
