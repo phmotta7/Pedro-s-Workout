@@ -5,11 +5,13 @@ import {
   Check,
   ChevronLeft,
   Clock,
+  Copy,
   Dumbbell,
   Flame,
   LoaderCircle,
   MoreHorizontal,
   Moon,
+  Pencil,
   Play,
   Repeat2,
   Timer,
@@ -17,12 +19,22 @@ import {
   Undo2,
   Zap,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { exerciseById, workoutByNumber } from '@/lib/catalog';
-import { db, newId, nowIso, putSessionLocal, putSetLogLocal } from '@/lib/db';
+import { db, newId, nowIso, putSessionLocal, putSetLogLocal, putSetLogsLocal } from '@/lib/db';
 import { formatDuration, formatInt, formatKgNumber, ordinal, setsLabel } from '@/lib/format';
 import { haptic } from '@/lib/haptics';
 import { buildSessionExercises, sessionTotals, slotLogs } from '@/lib/progression';
+import {
+  baselineSetsFor,
+  deleteLogFromSet,
+  duplicateLogInSet,
+  editLogInSet,
+  setsAfterChange,
+  withSlotSets,
+  type SetValues,
+  type SetsChange,
+} from '@/lib/sets';
 import type {
   LocalProfile,
   SessionExercise,
@@ -76,6 +88,7 @@ function ExerciseCard({
   onDemo,
   onBusy,
   onUndo,
+  onEditLog,
 }: {
   index: number;
   slot: SessionExercise;
@@ -86,6 +99,7 @@ function ExerciseCard({
   onDemo: (exerciseId: string) => void;
   onBusy: (index: number) => void;
   onUndo: (index: number) => void;
+  onEditLog: (log: SetLog) => void;
 }) {
   const isDone = logs.length >= slot.sets;
   const currentDef = exerciseById(slot.performedId);
@@ -204,11 +218,19 @@ function ExerciseCard({
               {currentDef.muscles && <p className="muscles-line">Trabalha: {currentDef.muscles}</p>}
 
               {logs.length > 0 && (
-                <div className="logged-sets">
+                <div className="logged-sets" aria-label="Séries registradas">
                   {logs.map((log) => (
-                    <span key={log.id} className="logged-chip">
-                      <Check size={13} strokeWidth={3} /> S{log.setIndex + 1} · {formatKgNumber(log.weight)} kg × {log.reps}
-                    </span>
+                    <button
+                      key={log.id}
+                      type="button"
+                      className="logged-chip logged-chip--action"
+                      onClick={() => onEditLog(log)}
+                      aria-label={`Série ${log.setIndex + 1}: ${formatKgNumber(log.weight)} kg por ${log.reps} repetições. Editar, duplicar ou apagar.`}
+                    >
+                      <Check size={13} strokeWidth={3} aria-hidden="true" /> S{log.setIndex + 1} ·{' '}
+                      {formatKgNumber(log.weight)} kg × {log.reps}
+                      <Pencil size={11} strokeWidth={2.4} className="logged-chip-edit" aria-hidden="true" />
+                    </button>
                   ))}
                 </div>
               )}
@@ -300,6 +322,201 @@ function Stepper({
 }
 
 // ---------------------------------------------------------------------------
+// Janela de edição de uma série registrada
+// ---------------------------------------------------------------------------
+
+function SetEditorSheet({
+  open,
+  log,
+  exerciseName,
+  onClose,
+  onSave,
+  onDuplicate,
+  onDelete,
+}: {
+  open: boolean;
+  log: SetLog;
+  exerciseName: string;
+  onClose: () => void;
+  onSave: (values: SetValues) => Promise<void>;
+  onDuplicate: (values: SetValues) => Promise<void>;
+  onDelete: () => Promise<void>;
+}) {
+  const [weightDraft, setWeightDraft] = useState(() => editableNumber(log.weight));
+  const [repsDraft, setRepsDraft] = useState(() => String(log.reps));
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<'save' | 'duplicate' | 'delete' | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  function readValues(): SetValues | null {
+    const weightRaw = parseDraft(weightDraft);
+    const repsRaw = parseDraft(repsDraft);
+    if (!Number.isFinite(weightRaw) || weightRaw < 0 || weightRaw > 600) {
+      setError('Confira a carga: use um número entre 0 e 600 kg.');
+      haptic([18, 40, 18]);
+      return null;
+    }
+    if (!Number.isFinite(repsRaw) || repsRaw < 1 || repsRaw > 200) {
+      setError('Confira as repetições: use um número inteiro a partir de 1.');
+      haptic([18, 40, 18]);
+      return null;
+    }
+    return { weight: Math.round(weightRaw * 10) / 10, reps: Math.round(repsRaw) };
+  }
+
+  function bumpWeight(delta: number) {
+    const current = parseDraft(weightDraft);
+    const base = Number.isFinite(current) ? current : 0;
+    setWeightDraft(editableNumber(Math.max(0, Math.min(600, Math.round((base + delta) * 10) / 10))));
+    setError(null);
+    haptic(5);
+  }
+
+  function bumpReps(delta: number) {
+    const current = parseDraft(repsDraft);
+    const base = Number.isFinite(current) ? Math.round(current) : 1;
+    setRepsDraft(String(Math.max(1, Math.min(200, base + delta))));
+    setError(null);
+    haptic(5);
+  }
+
+  async function run(kind: 'save' | 'duplicate' | 'delete', action: () => Promise<void>) {
+    if (busy) return;
+    setError(null);
+    setBusy(kind);
+    try {
+      await action();
+    } catch {
+      haptic([20, 40, 20]);
+      setError(
+        kind === 'delete'
+          ? 'Não foi possível apagar a série agora. Tente novamente.'
+          : 'Não foi possível salvar a série agora. Tente novamente.',
+      );
+      setBusy(null);
+    }
+  }
+
+  function handleSave() {
+    const values = readValues();
+    if (!values) return;
+    void run('save', () => onSave(values));
+  }
+
+  function handleDuplicate() {
+    const values = readValues();
+    if (!values) return;
+    void run('duplicate', () => onDuplicate(values));
+  }
+
+  return (
+    <BottomSheet
+      open={open}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+      dismissible={busy === null}
+      eyebrow={exerciseName}
+      title={`Série ${log.setIndex + 1}`}
+    >
+      <p className="sheet-lead">
+        Ajuste a carga e as repetições desta série. Você pode salvar as alterações, duplicar (cria uma cópia logo
+        depois e soma uma série ao exercício) ou apagar.
+      </p>
+      {error && (
+        <p className="banner banner--error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="dock-controls set-editor-controls">
+        <Stepper
+          label="Carga"
+          suffix="kg"
+          value={weightDraft}
+          onChange={(v) => {
+            setWeightDraft(sanitizeDecimal(v));
+            setError(null);
+          }}
+          onMinus={() => bumpWeight(-2.5)}
+          onPlus={() => bumpWeight(2.5)}
+          min={0}
+          decreaseLabel="Diminuir carga em 2,5 kg"
+          increaseLabel="Aumentar carga em 2,5 kg"
+        />
+        <Stepper
+          label="Repetições"
+          suffix="reps"
+          value={repsDraft}
+          onChange={(v) => {
+            setRepsDraft(sanitizeInteger(v));
+            setError(null);
+          }}
+          onMinus={() => bumpReps(-1)}
+          onPlus={() => bumpReps(1)}
+          min={1}
+          decreaseLabel="Diminuir uma repetição"
+          increaseLabel="Aumentar uma repetição"
+          inputMode="numeric"
+        />
+      </div>
+
+      {confirmDelete ? (
+        <div className="set-delete-confirm">
+          <p className="sheet-lead" role="alert">
+            Apagar a série {log.setIndex + 1}? Ela sai do treino e do volume, e as séries seguintes voltam um número.
+            Essa ação não pode ser desfeita.
+          </p>
+          <div className="sheet-footer">
+            <button
+              type="button"
+              className="btn btn-secondary btn-block"
+              onClick={() => setConfirmDelete(false)}
+              disabled={busy !== null}
+            >
+              Manter série
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger btn-block"
+              onClick={() => void run('delete', onDelete)}
+              disabled={busy !== null}
+            >
+              {busy === 'delete' ? <LoaderCircle size={20} className="spin" /> : <Trash2 size={19} />}
+              Apagar série {log.setIndex + 1}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="sheet-footer">
+          <button type="button" className="btn btn-primary btn-block" onClick={handleSave} disabled={busy !== null}>
+            {busy === 'save' ? <LoaderCircle size={20} className="spin" /> : <Check size={20} strokeWidth={2.8} />}
+            Salvar alterações
+          </button>
+          <div className="set-editor-row">
+            <button type="button" className="btn btn-secondary" onClick={handleDuplicate} disabled={busy !== null}>
+              {busy === 'duplicate' ? <LoaderCircle size={19} className="spin" /> : <Copy size={18} />}
+              Duplicar série
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost-danger"
+              onClick={() => {
+                haptic(6);
+                setConfirmDelete(true);
+              }}
+              disabled={busy !== null}
+              aria-label={`Apagar série ${log.setIndex + 1}`}
+            >
+              <Trash2 size={18} /> Apagar
+            </button>
+          </div>
+        </div>
+      )}
+    </BottomSheet>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Tela principal do treino em andamento
 // ---------------------------------------------------------------------------
 
@@ -362,6 +579,7 @@ export function ActiveWorkout({
   const activeSlot = activeIndex >= 0 ? session.exercises[activeIndex] : null;
   const activeSlotLogs = activeIndex >= 0 ? logsForIndex(activeIndex) : [];
   const activeSetNumber = activeSlotLogs.length;
+  const activeLastLog = activeSlotLogs.length > 0 ? activeSlotLogs[activeSlotLogs.length - 1] : null;
 
   const [weightDraft, setWeightDraft] = useState(() =>
     activeSlot ? editableNumber(activeSlot.targetWeight ?? 0) : '0',
@@ -374,7 +592,7 @@ export function ActiveWorkout({
   // Ajuste de estado durante a renderização (padrão recomendado pelo React para "resetar"
   // estado local quando uma prop/chave derivada muda), sem efeito e sem render extra.
   const slotKey = activeSlot
-    ? `${session.id}:${activeSlot.exerciseId}:${activeSlot.performedId}:${activeSetNumber}:${activeSlot.targetWeight ?? 'first'}:${activeSlot.targetReps}:${session.updatedAt}`
+    ? `${session.id}:${activeSlot.exerciseId}:${activeSlot.performedId}:${activeSetNumber}:${activeSlot.targetWeight ?? 'first'}:${activeSlot.targetReps}:${session.updatedAt}:${activeLastLog ? `${activeLastLog.id}:${activeLastLog.updatedAt}:${activeLastLog.weight}:${activeLastLog.reps}` : 'none'}`
     : `${session.id}:done:${session.exercises.length}`;
   const [draftKey, setDraftKey] = useState(slotKey);
   if (draftKey !== slotKey) {
@@ -399,6 +617,10 @@ export function ActiveWorkout({
   // Janelas
   const [demoExerciseId, setDemoExerciseId] = useState<string | null>(null);
   const [busyIndex, setBusyIndex] = useState<number | null>(null);
+  // Editor de uma série registrada: o snapshot fica montado ao fechar para a animação de saída.
+  const [editor, setEditor] = useState<{ slotIndex: number; log: SetLog; nonce: number } | null>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const editorNonce = useRef(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuMode, setMenuMode] = useState<'menu' | 'discard'>('menu');
   const [finishOpen, setFinishOpen] = useState(false);
@@ -443,13 +665,78 @@ export function ActiveWorkout({
     haptic(5);
   }
 
+  // Grava as séries alteradas e, se o total de séries do exercício mudou (duplicar/apagar),
+  // atualiza também a sessão na mesma transação.
+  async function persistSetChange(slotIndex: number, change: SetsChange, now: string) {
+    const slot = session.exercises[slotIndex];
+    if (!slot) throw new Error('Exercício não encontrado.');
+    const nextSets = setsAfterChange(baselineSetsFor(session, slot), change.active.length);
+    const updatedSession = withSlotSets(session, slotIndex, nextSets, now);
+    await putSetLogsLocal(change.writes, updatedSession !== session ? updatedSession : undefined);
+  }
+
+  function openSetEditor(slotIndex: number, log: SetLog) {
+    haptic(8);
+    editorNonce.current += 1;
+    setEditor({ slotIndex, log, nonce: editorNonce.current });
+    setEditorOpen(true);
+  }
+
+  async function handleSaveSet(values: SetValues) {
+    if (!editor) return;
+    const { slotIndex, log } = editor;
+    const now = nowIso();
+    const change = editLogInSet(logsForIndex(slotIndex), log.id, values, now);
+    if (!change) throw new Error('Série não encontrada.');
+    if (change.writes.length === 0) {
+      setEditorOpen(false);
+      return;
+    }
+    await persistSetChange(slotIndex, change, now);
+    haptic(10);
+    toast(`Série ${log.setIndex + 1} atualizada.`, 'success');
+    setEditorOpen(false);
+    setExpanded(slotIndex);
+  }
+
+  async function handleDuplicateSet(values: SetValues) {
+    if (!editor) return;
+    const { slotIndex, log } = editor;
+    const now = nowIso();
+    const change = duplicateLogInSet(logsForIndex(slotIndex), log.id, newId(), now, values);
+    if (!change) throw new Error('Série não encontrada.');
+    await persistSetChange(slotIndex, change, now);
+    haptic(12);
+    toast(`Série ${log.setIndex + 1} duplicada.`);
+    setEditorOpen(false);
+    setChosen(slotIndex);
+    setExpanded(slotIndex);
+  }
+
+  async function handleDeleteSet() {
+    if (!editor) return;
+    const { slotIndex, log } = editor;
+    const now = nowIso();
+    const change = deleteLogFromSet(logsForIndex(slotIndex), log.id, now);
+    if (!change) throw new Error('Série não encontrada.');
+    await persistSetChange(slotIndex, change, now);
+    haptic(12);
+    toast(`Série ${log.setIndex + 1} apagada.`);
+    setEditorOpen(false);
+    setChosen(slotIndex);
+    setExpanded(slotIndex);
+  }
+
   async function handleUndo(index: number) {
     const logs = logsForIndex(index);
     if (logs.length === 0) return;
     const last = logs[logs.length - 1];
+    const now = nowIso();
+    const change = deleteLogFromSet(logs, last.id, now);
+    if (!change) return;
     haptic(8);
     try {
-      await putSetLogLocal({ ...last, deletedAt: nowIso(), updatedAt: nowIso() });
+      await persistSetChange(index, change, now);
       setChosen(index);
       setExpanded(index);
       toast('Última série removida.');
@@ -744,7 +1031,7 @@ export function ActiveWorkout({
             <p className="active-list-hint">
               {session.kind === 'plan_b'
                 ? 'Plano B: menos séries e os exercícios principais. Sem cronômetro de descanso — descanse o tempo que precisar.'
-                : 'Toque em um exercício para ver a foto, o passo a passo e trocar se a máquina estiver ocupada.'}
+                : 'Toque em um exercício para ver a foto, o passo a passo e trocar se a máquina estiver ocupada. Toque numa série registrada para editar, duplicar ou apagar.'}
             </p>
             {session.exercises.map((slot, index) => (
               <ExerciseCard
@@ -758,6 +1045,7 @@ export function ActiveWorkout({
                 onDemo={(id) => setDemoExerciseId(id)}
                 onBusy={(i) => setBusyIndex(i)}
                 onUndo={(i) => void handleUndo(i)}
+                onEditLog={(log) => openSetEditor(index, log)}
               />
             ))}
             <div className="active-list-end">
@@ -872,6 +1160,19 @@ export function ActiveWorkout({
         exerciseId={demoExerciseId ?? 'supino-reto-barra'}
         contextLabel="Como fazer"
       />
+
+      {editor && (
+        <SetEditorSheet
+          key={`${editor.log.id}:${editor.nonce}`}
+          open={editorOpen}
+          log={editor.log}
+          exerciseName={exerciseById(editor.log.performedId).name}
+          onClose={() => setEditorOpen(false)}
+          onSave={handleSaveSet}
+          onDuplicate={handleDuplicateSet}
+          onDelete={handleDeleteSet}
+        />
+      )}
 
       <BusySheet
         open={busyIndex !== null}

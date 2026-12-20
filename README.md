@@ -11,14 +11,15 @@ PWA pessoal do plano de treino do Pedro, feito para **substituir a planilha `aco
 ## O que o app faz
 
 - **Ciclo de 5 treinos, sem dia fixo:** 1º Empurrar, 2º Puxar, 3º Pernas, 4º Parte superior, 5º Parte inferior. Cada semana do plano = 5 treinos concluídos; a ordem vale mais que o dia da semana.
-- **28 exercícios / 33 posições no plano**, com os 5 treinos completos, **Plano B** (30 min: menos séries e os exercícios principais) e todas as regras do plano na aba **Plano**.
+- **28 exercícios / 33 posições no plano**, com os 5 treinos completos, **Plano B** (30 min: menos séries e os exercícios principais) e todas as regras do plano na aba **Plano**. Na tela inicial, tocar em qualquer treino abre uma janela só de consulta com os exercícios daquele treino; para treinar, continua valendo **Começar treino**.
 - **Treino em andamento:** registra carga e repetições série a série, com steppers, sugestão de alvo (progressão dupla), desfazer última série, pausa/retomada e rascunho salvo no aparelho.
+- **Editar, duplicar ou apagar qualquer série:** cada série registrada vira um botão. Ao tocar, abre uma janela para ajustar carga e repetições, **salvar**, **duplicar** (cria uma cópia logo depois, mantendo a ordem e somando uma série ao exercício) ou **apagar** (com confirmação; as séries seguintes são renumeradas e o total do exercício nunca fica abaixo do previsto para a fase). Tudo vale para o volume, o histórico e a sincronização.
 - **Máquina ocupada → trocar exercício:** troca o exercício daquele lugar do plano por outro (sugerido ou qualquer um dos 28), mantendo a progressão ligada ao lugar original e registrando o histórico no exercício trocado. Também oferece **usar o Plano B neste treino**.
 - **Ficha de cada exercício:** foto da academia (ou imagem de referência), animação demonstrativa, passo a passo escrito, músculos trabalhados, dica de execução e botão para assistir ao vídeo no YouTube.
 - **Fotos da minha academia:** cada exercício tem um botão para tirar/escolher uma foto da máquina da sua academia. A foto fica no aparelho (funciona offline) e é sincronizada para um bucket **privado** no Supabase; quando não há foto sua, o app mostra o quadro de referência do Open Exercises Dataset.
 - **Encerrar treino:** sono (horas), energia (1–5), observações e tela de resumo com séries, volume, sono, energia e o próximo treino do ciclo.
 - **Progresso:**
-  - **Resumo:** percentual do plano, treinos concluídos, histórico das 12 semanas e gráficos de volume e carga.
+  - **Resumo:** percentual do plano, treinos concluídos, **calendário de constância** (últimas 52 semanas + a atual, com treinos por dia, dias ativos e melhor semana), **mapa muscular** de frente e de costas com as séries equivalentes feitas no ciclo atual (músculos auxiliares contam meio ponto), histórico das 12 semanas e gráficos de volume e carga.
   - **Corpo:** medidas semanais (peso e barriga), gráficos e projeções até a meta; IMC calculado com a altura correta (175 cm).
   - **Plano:** fase atual, treinos da semana, Plano B e regras do plano.
 - **Ajustes:** editar nome e pesos (inicial e meta), **alterar senha**, **sair da conta** (limpa o aparelho para proteger a conta), gerenciar fotos personalizadas, instruções de instalação no celular e créditos/licenças.

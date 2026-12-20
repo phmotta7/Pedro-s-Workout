@@ -95,6 +95,20 @@ export async function putSetLogLocal(log: SetLog, queue = true): Promise<void> {
   });
 }
 
+/** Grava várias séries (e, se preciso, a sessão) na mesma transação com a fila de sincronização. */
+export async function putSetLogsLocal(logs: SetLog[], session?: WorkoutSession): Promise<void> {
+  await db.transaction('rw', [db.setLogs, db.sessions, db.outbox], async () => {
+    for (const log of logs) {
+      await db.setLogs.put(log);
+      await db.outbox.put(outboxRow('setLogs', log.id, log.updatedAt));
+    }
+    if (session) {
+      await db.sessions.put(session);
+      await db.outbox.put(outboxRow('sessions', session.id, session.updatedAt));
+    }
+  });
+}
+
 export async function putMeasurementLocal(measurement: Measurement, queue = true): Promise<void> {
   if (!queue) {
     await db.measurements.put(measurement);

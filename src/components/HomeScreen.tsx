@@ -3,6 +3,7 @@
 import {
   ArrowRight,
   Check,
+  ChevronRight,
   Clock,
   Dumbbell,
   ListChecks,
@@ -30,6 +31,7 @@ import {
   ordinal,
   setsLabel,
 } from '@/lib/format';
+import { haptic } from '@/lib/haptics';
 import {
   activeSession,
   completedSessions,
@@ -60,6 +62,9 @@ export function HomeScreen({
   const toast = useToast();
   const [planBOpen, setPlanBOpen] = useState(false);
   const [starting, setStarting] = useState<WorkoutKind | null>(null);
+  // Número do treino aberto na janela de consulta (mantido ao fechar para a animação de saída).
+  const [viewNumber, setViewNumber] = useState<number | null>(null);
+  const [viewOpen, setViewOpen] = useState(false);
 
   const pos = useMemo(() => planPosition(sessions), [sessions]);
   const active = useMemo(() => activeSession(sessions), [sessions]);
@@ -108,6 +113,20 @@ export function HomeScreen({
   const lastTotals = lastSession ? sessionTotals(lastSession, logs) : null;
   const weekSummary = weeks[pos.week - 1];
   const planBList = heroWorkout.planB;
+  const viewWorkout = viewNumber != null ? workoutByNumber(viewNumber) : null;
+  const viewSets = viewWorkout
+    ? viewWorkout.items.reduce((sum, i) => sum + effectiveSets(i.sets, pos.week), 0)
+    : 0;
+
+  function openWorkoutInfo(workoutNumber: number) {
+    haptic(6);
+    setViewNumber(workoutNumber);
+    setViewOpen(true);
+  }
+
+  function closeWorkoutInfo() {
+    setViewOpen(false);
+  }
 
   async function start(kind: WorkoutKind) {
     if (starting) return;
@@ -247,23 +266,33 @@ export function HomeScreen({
             const isNext = !isDone && w.number === pos.workoutNumber;
             const setsForWeek = w.items.reduce((sum, i) => sum + effectiveSets(i.sets, pos.week), 0);
             return (
-              <li key={w.number} className={cn('workout-row', isNext && 'is-next', isDone && 'is-done')}>
-                <span className="workout-index" aria-hidden="true">
-                  {isDone ? <Check size={18} strokeWidth={2.8} /> : String(w.number).padStart(2, '0')}
-                </span>
-                <div className="workout-row-text">
-                  <strong>{w.title}</strong>
-                  <span>{w.focus}</span>
-                </div>
-                {isNext ? (
-                  <span className="chip chip--accent">Próximo</span>
-                ) : isDone ? (
-                  <span className="workout-row-meta">Feito</span>
-                ) : (
-                  <span className="workout-row-meta">
-                    {w.items.length} exerc. · {setsForWeek} séries
+              <li key={w.number}>
+                <button
+                  type="button"
+                  className={cn('workout-row', isNext && 'is-next', isDone && 'is-done')}
+                  onClick={() => openWorkoutInfo(w.number)}
+                  aria-label={`Ver exercícios do ${ordinal(w.number)} treino: ${w.title}`}
+                >
+                  <span className="workout-index" aria-hidden="true">
+                    {isDone ? <Check size={18} strokeWidth={2.8} /> : String(w.number).padStart(2, '0')}
                   </span>
-                )}
+                  <span className="workout-row-text">
+                    <strong>{w.title}</strong>
+                    <span>{w.focus}</span>
+                  </span>
+                  <span className="workout-row-end">
+                    {isNext ? (
+                      <span className="chip chip--accent">Próximo</span>
+                    ) : isDone ? (
+                      <span className="workout-row-meta">Feito</span>
+                    ) : (
+                      <span className="workout-row-meta">
+                        {w.items.length} exerc. · {setsForWeek} séries
+                      </span>
+                    )}
+                    <ChevronRight size={17} strokeWidth={2.2} className="workout-row-chevron" aria-hidden="true" />
+                  </span>
+                </button>
               </li>
             );
           })}
@@ -367,6 +396,56 @@ export function HomeScreen({
             )}
           </button>
         </div>
+      </BottomSheet>
+
+      <BottomSheet
+        open={viewOpen}
+        onClose={closeWorkoutInfo}
+        eyebrow={`${ordinal(viewWorkout?.number ?? 1)} treino do ciclo${
+          viewWorkout && !pos.planFinished && viewWorkout.number === pos.workoutNumber ? ' · próximo' : ''
+        }`}
+        title={viewWorkout?.title ?? 'Treino'}
+        size="tall"
+      >
+        {viewWorkout && (
+          <>
+            <p className="sheet-lead">{viewWorkout.focus}</p>
+            <div className="workout-sheet-meta">
+              <span>
+                <ListChecks size={14} aria-hidden="true" /> {viewWorkout.items.length} exercícios
+              </span>
+              <span>
+                <Dumbbell size={14} aria-hidden="true" /> {setsLabel(viewSets)} nesta fase
+              </span>
+              <span>
+                <Clock size={14} aria-hidden="true" /> ~50 min
+              </span>
+            </div>
+            <ul className="sheet-exercise-list">
+              {viewWorkout.items.map((item, index) => {
+                const def = exerciseById(item.exerciseId);
+                const sets = effectiveSets(item.sets, pos.week);
+                return (
+                  <li key={item.exerciseId} className="sheet-exercise-item">
+                    <span className="sheet-exercise-num">{index + 1}</span>
+                    <ExerciseImage exerciseId={item.exerciseId} className="sheet-exercise-thumb" alt="" />
+                    <span className="sheet-exercise-text">
+                      <strong>{def.name}</strong>
+                      <span>
+                        {setsLabel(sets)} × {item.low}–{item.high} repetições
+                      </span>
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="sheet-note">
+              {!pos.planFinished && viewWorkout.number === pos.workoutNumber
+                ? 'Este é o próximo treino do ciclo. Para começar, use “Começar treino” na tela inicial — o app monta a sessão com as cargas e metas do seu histórico.'
+                : 'Esta janela é só para consultar o treino. Para treinar, use “Começar treino” na tela inicial quando for a vez dele no ciclo.'}
+            </p>
+          </>
+        )}
       </BottomSheet>
     </div>
   );

@@ -68,6 +68,7 @@ import type { LocalProfile, Measurement, SetLog, WorkoutSession } from '@/lib/ty
 import { BottomSheet } from './BottomSheet';
 import { WeightLine, VolumeBars } from './Charts';
 import { ExerciseImage } from './ExerciseMedia';
+import { ConsistencySection, MuscleMapSection } from './ProgressInsights';
 import { RubberScroll } from './RubberScroll';
 import { SyncBadge } from './SyncBadge';
 import { useToast } from './Toast';
@@ -348,6 +349,10 @@ function ResumoTab({
           </div>
         </div>
       </section>
+
+      <ConsistencySection sessions={sessions} />
+
+      <MuscleMapSection sessions={sessions} logs={logs} week={pos.week} />
 
       <section className="panel projection-panel" aria-labelledby="projection-title">
         <div className="panel-head">
