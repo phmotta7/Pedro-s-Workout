@@ -3,12 +3,13 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useState, useEffect, useCallback } from 'react';
 import type { Session } from '@supabase/supabase-js';
+import { WORKOUTS_PER_WEEK } from '@/lib/catalog';
 import { planPosition, activeSession, buildSessionExercises } from '@/lib/progression';
-import { db, newId, nowIso, putProfileLocal, putSessionLocal } from '@/lib/db';
+import { db, newId, nowIso, putClosureLocal, putProfileLocal, putSessionLocal } from '@/lib/db';
 import { initInstallPrompt } from '@/lib/pwa';
 import { AUTH_FLAG_KEY, supabase } from '@/lib/supabase';
 import { bootstrapAccount, makeDefaultProfile } from '@/lib/sync';
-import type { WorkoutKind, WorkoutSession } from '@/lib/types';
+import type { PlanClosure, WorkoutKind, WorkoutSession } from '@/lib/types';
 import { ActiveWorkout } from './ActiveWorkout';
 import { LoginScreen, ResetPasswordScreen, Splash } from './AuthScreen';
 import { CompletionScreen } from './CompletionScreen';
@@ -89,6 +90,7 @@ function AuthedApp({ user, onSignedOut }: { user: AppUser; onSignedOut: () => vo
   const sessions = useLiveQuery(() => db.sessions.toArray(), []);
   const logs = useLiveQuery(() => db.setLogs.toArray(), []);
   const measurements = useLiveQuery(() => db.measurements.toArray(), []);
+  const closures = useLiveQuery(() => db.closures.toArray(), []);
 
   // Cria ou recupera o perfil da conta antes de mostrar o app.
   useEffect(() => {
@@ -124,7 +126,8 @@ function AuthedApp({ user, onSignedOut }: { user: AppUser; onSignedOut: () => vo
       }
       const liveSessions = sessions.filter((s) => !s.deletedAt);
       const liveLogs = logs.filter((l) => !l.deletedAt);
-      const pos = planPosition(liveSessions);
+      const liveClosures = (closures ?? []).filter((c) => !c.deletedAt);
+      const pos = planPosition(liveSessions, liveClosures);
       const now = nowIso();
       const newSession: WorkoutSession = {
         id: newId(),
@@ -145,8 +148,31 @@ function AuthedApp({ user, onSignedOut }: { user: AppUser; onSignedOut: () => vo
       await putSessionLocal(newSession);
       setActiveViewOpen(true);
     },
-    [sessions, logs],
+    [sessions, logs, closures],
   );
+
+  const handleCloseWeek = useCallback(async () => {
+    if (!sessions || !closures) throw new Error('Dados ainda carregando.');
+    const liveSessions = sessions.filter((s) => !s.deletedAt);
+    const liveClosures = closures.filter((c) => !c.deletedAt);
+    if (activeSession(liveSessions)) throw new Error('Há um treino em andamento.');
+    const pos = planPosition(liveSessions, liveClosures);
+    if (pos.planFinished || pos.completedInWeek <= 0 || pos.completedInWeek >= WORKOUTS_PER_WEEK) {
+      throw new Error('Não há semana em andamento para encerrar.');
+    }
+    const now = nowIso();
+    const closure: PlanClosure = {
+      id: newId(),
+      cycle: pos.cycle,
+      planWeek: pos.week,
+      skipped: WORKOUTS_PER_WEEK - pos.completedInWeek,
+      closedAt: now,
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+    };
+    await putClosureLocal(closure);
+  }, [sessions, closures]);
 
   const handleFinished = useCallback((sessionId: string) => {
     setActiveViewOpen(false);
@@ -158,13 +184,14 @@ function AuthedApp({ user, onSignedOut }: { user: AppUser; onSignedOut: () => vo
     toast('Treino descartado. Ele não conta no ciclo.');
   }, [toast]);
 
-  if (!booted || !profile || !sessions || !logs || !measurements) {
+  if (!booted || !profile || !sessions || !logs || !measurements || !closures) {
     return <Splash label="Carregando seus dados" />;
   }
 
   const liveSessions = sessions.filter((s) => !s.deletedAt);
   const liveLogs = logs.filter((l) => !l.deletedAt);
   const liveMeasurements = measurements.filter((m) => !m.deletedAt);
+  const liveClosures = closures.filter((c) => !c.deletedAt);
   const active = activeSession(liveSessions);
   const completionSession = completionId ? sessions.find((s) => s.id === completionId && s.status === 'completed') ?? null : null;
 
@@ -178,8 +205,10 @@ function AuthedApp({ user, onSignedOut }: { user: AppUser; onSignedOut: () => vo
                 profile={profile}
                 sessions={liveSessions}
                 logs={liveLogs}
+                closures={liveClosures}
                 onStart={handleStart}
                 onOpenActive={() => setActiveViewOpen(true)}
+                onCloseWeek={handleCloseWeek}
               />
             </RubberScroll>
           )}
@@ -190,6 +219,7 @@ function AuthedApp({ user, onSignedOut }: { user: AppUser; onSignedOut: () => vo
               sessions={liveSessions}
               logs={liveLogs}
               measurements={liveMeasurements}
+              closures={liveClosures}
               tab={progressTab}
               onTabChange={setProgressTab}
             />
@@ -243,6 +273,7 @@ function AuthedApp({ user, onSignedOut }: { user: AppUser; onSignedOut: () => vo
           session={completionSession}
           logs={liveLogs}
           sessions={liveSessions}
+          closures={liveClosures}
           onHome={() => {
             setCompletionId(null);
             setTab('treino');

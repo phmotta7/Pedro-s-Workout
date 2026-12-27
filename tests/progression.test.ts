@@ -13,6 +13,7 @@ import {
 import type {
   LocalProfile,
   Measurement,
+  PlanClosure,
   SessionExercise,
   SetLog,
   WorkoutKind,
@@ -99,6 +100,19 @@ function makeMeasurement(overrides: Partial<Measurement> & { id: string; week: n
     weightKg: null,
     waistCm: null,
     note: '',
+    createdAt: NOW,
+    updatedAt: NOW,
+    deletedAt: null,
+    ...overrides,
+  };
+}
+
+function makeClosure(overrides: Partial<PlanClosure> & { id: string }): PlanClosure {
+  return {
+    cycle: 1,
+    planWeek: 1,
+    skipped: 2,
+    closedAt: NOW,
     createdAt: NOW,
     updatedAt: NOW,
     deletedAt: null,
@@ -455,6 +469,45 @@ describe('posição no plano (planPosition)', () => {
     assert.equal(sixtyThree.planFinished, true);
     assert.equal(sixtyThree.cycle, 13);
   });
+
+  it('encerrar a semana com 3 de 5 treinos avança para a semana seguinte sem apagar os feitos', () => {
+    const three = [1, 2, 3].map((n) => completed(n, { planWeek: 1 }));
+    const closure = makeClosure({ id: 'close-w1', cycle: 1, planWeek: 1, skipped: 2 });
+
+    const pos = planPosition(three, [closure]);
+    assert.equal(pos.week, 2);
+    assert.equal(pos.workoutNumber, 1);
+    assert.equal(pos.completedCount, 3);
+    assert.equal(pos.completedInWeek, 0);
+    assert.equal(pos.skippedCount, 2);
+    assert.equal(pos.cycle, 2);
+    assert.equal(pos.planFinished, false);
+
+    // O primeiro treino da semana 2 já segue o ciclo novo.
+    const next = planPosition([...three, completed(4, { planWeek: 2, workoutNumber: 1 })], [closure]);
+    assert.equal(next.week, 2);
+    assert.equal(next.workoutNumber, 2);
+    assert.equal(next.completedInWeek, 1);
+    assert.equal(next.completedCount, 4);
+  });
+
+  it('encerramentos apagados não contam e encerrar a semana 12 conclui o plano', () => {
+    const deleted = makeClosure({ id: 'old', deletedAt: NOW });
+    const pos = planPosition([1, 2, 3].map((n) => completed(n)), [deleted]);
+    assert.equal(pos.week, 1);
+    assert.equal(pos.workoutNumber, 4);
+
+    // 11 semanas completas (55) + 3 da semana 12 + 2 pulados = 60 créditos.
+    const sessions = Array.from({ length: 58 }, (_, i) => completed(i, { planWeek: Math.min(12, Math.floor(i / 5) + 1) }));
+    const closure = makeClosure({ id: 'close-w12', cycle: 12, planWeek: 12, skipped: 2 });
+    const finished = planPosition(sessions, [closure]);
+    assert.equal(finished.planFinished, true);
+    assert.equal(finished.week, 12);
+    assert.equal(finished.cycle, 13);
+    assert.equal(finished.workoutNumber, 1);
+    assert.equal(finished.completedCount, 58);
+    assert.equal(finished.skippedCount, 2);
+  });
 });
 
 describe('resumo semanal (summarizeWeeks / summarizeTotals)', () => {
@@ -519,6 +572,32 @@ describe('resumo semanal (summarizeWeeks / summarizeTotals)', () => {
     assert.equal(weeks[3].workouts, 0);
     assert.equal(weeks[3].status, '—');
     assert.equal(weeks[3].pct, 0);
+  });
+
+  it('semana encerrada antes do fim aparece como Encerrada e mantém os treinos feitos', () => {
+    const sessions = [
+      ...[1, 2, 3].map((n) => makeSession({ id: `w1-${n}`, workoutNumber: n, planWeek: 1 })),
+      makeSession({ id: 'w2-1', workoutNumber: 1, planWeek: 2 }),
+      makeSession({ id: 'w2-2', workoutNumber: 2, planWeek: 2 }),
+    ];
+    const closure = makeClosure({ id: 'close-w1', cycle: 1, planWeek: 1, skipped: 2 });
+    const weeks = summarizeWeeks(sessions, [], [closure]);
+
+    assert.equal(weeks[0].workouts, 3);
+    assert.equal(weeks[0].closed, true);
+    assert.equal(weeks[0].skipped, 2);
+    assert.equal(weeks[0].status, 'Encerrada');
+    assert.equal(weeks[0].pct, 3 / 5);
+
+    assert.equal(weeks[1].workouts, 2);
+    assert.equal(weeks[1].closed, false);
+    assert.equal(weeks[1].skipped, 0);
+    assert.equal(weeks[1].status, 'Parcial');
+
+    // Encerramento apagado volta a ser uma semana parcial comum.
+    const reopened = summarizeWeeks(sessions, [], [{ ...closure, deletedAt: NOW }]);
+    assert.equal(reopened[0].closed, false);
+    assert.equal(reopened[0].status, 'Parcial');
   });
 
   it('totais gerais: 8 treinos de 60, volume e médias das semanas com dados', () => {

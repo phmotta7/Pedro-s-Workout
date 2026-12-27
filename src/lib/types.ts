@@ -69,6 +69,21 @@ export interface Measurement {
   deletedAt: string | null;
 }
 
+/** Encerramento antecipado de uma semana do plano (ex.: feriado fechou a academia). */
+export interface PlanClosure {
+  id: string;
+  /** Ciclo/semana do plano em que a semana foi encerrada (1 = primeira semana). */
+  cycle: number;
+  /** Semana do plano (1..12; fica em 12 depois de concluído o plano). */
+  planWeek: number;
+  /** Treinos que deixaram de ser feitos nessa semana (1..5). */
+  skipped: number;
+  closedAt: string;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
 export interface LocalProfile {
   userId: string;
   email: string;
@@ -89,7 +104,7 @@ export interface PhotoRecord {
   deletedAt: string | null;
 }
 
-export type EntityName = 'profile' | 'sessions' | 'setLogs' | 'measurements' | 'photos';
+export type EntityName = 'profile' | 'sessions' | 'setLogs' | 'measurements' | 'photos' | 'closures';
 
 export interface OutboxEntry {
   id: string;

@@ -6,6 +6,7 @@ import type {
   MetaEntry,
   OutboxEntry,
   PhotoRecord,
+  PlanClosure,
   SetLog,
   WorkoutSession,
 } from './types';
@@ -16,6 +17,7 @@ class PedroWorkoutDB extends Dexie {
   setLogs!: Table<SetLog, string>;
   measurements!: Table<Measurement, string>;
   photos!: Table<PhotoRecord, string>;
+  closures!: Table<PlanClosure, string>;
   outbox!: Table<OutboxEntry, string>;
   meta!: Table<MetaEntry, string>;
 
@@ -27,6 +29,16 @@ class PedroWorkoutDB extends Dexie {
       setLogs: 'id, sessionId, exerciseId, updatedAt',
       measurements: 'id, week, updatedAt',
       photos: 'exerciseId, updatedAt',
+      outbox: 'id, entity, rowId, queuedAt',
+      meta: 'key',
+    });
+    this.version(2).stores({
+      profiles: 'userId',
+      sessions: 'id, status, workoutNumber, planWeek, completedAt, updatedAt',
+      setLogs: 'id, sessionId, exerciseId, updatedAt',
+      measurements: 'id, week, updatedAt',
+      photos: 'exerciseId, updatedAt',
+      closures: 'id, cycle, planWeek, updatedAt',
       outbox: 'id, entity, rowId, queuedAt',
       meta: 'key',
     });
@@ -120,6 +132,17 @@ export async function putMeasurementLocal(measurement: Measurement, queue = true
   });
 }
 
+export async function putClosureLocal(closure: PlanClosure, queue = true): Promise<void> {
+  if (!queue) {
+    await db.closures.put(closure);
+    return;
+  }
+  await db.transaction('rw', [db.closures, db.outbox], async () => {
+    await db.closures.put(closure);
+    await db.outbox.put(outboxRow('closures', closure.id, closure.updatedAt));
+  });
+}
+
 export async function putPhotoLocal(photo: PhotoRecord, queue = true): Promise<void> {
   if (!queue) {
     await db.photos.put(photo);
@@ -157,7 +180,7 @@ export async function pendingOutboxCount(): Promise<number> {
 export async function wipeLocalData(): Promise<void> {
   await db.transaction(
     'rw',
-    [db.profiles, db.sessions, db.setLogs, db.measurements, db.photos, db.outbox, db.meta],
+    [db.profiles, db.sessions, db.setLogs, db.measurements, db.photos, db.closures, db.outbox, db.meta],
     async () => {
       await Promise.all([
         db.profiles.clear(),
@@ -165,6 +188,7 @@ export async function wipeLocalData(): Promise<void> {
         db.setLogs.clear(),
         db.measurements.clear(),
         db.photos.clear(),
+        db.closures.clear(),
         db.outbox.clear(),
         db.meta.clear(),
       ]);

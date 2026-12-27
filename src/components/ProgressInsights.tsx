@@ -10,7 +10,7 @@ import {
   type MuscleBalanceRow,
   type MuscleId,
 } from '@/lib/muscles';
-import type { SetLog, WorkoutSession } from '@/lib/types';
+import type { PlanClosure, SetLog, WorkoutSession } from '@/lib/types';
 import { SectionTitle } from './ui';
 
 // ---------------------------------------------------------------------------
@@ -149,12 +149,14 @@ export function MuscleMapSection({
   sessions,
   logs,
   week,
+  closures = [],
 }: {
   sessions: WorkoutSession[];
   logs: SetLog[];
   week: number;
+  closures?: PlanClosure[];
 }) {
-  const rows = useMemo(() => muscleBalance(sessions, logs, week), [sessions, logs, week]);
+  const rows = useMemo(() => muscleBalance(sessions, logs, week, closures), [sessions, logs, week, closures]);
   const [selected, setSelected] = useState<MuscleId | null>(null);
 
   const byId = useMemo(() => {

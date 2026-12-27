@@ -11,6 +11,7 @@ PWA pessoal do plano de treino do Pedro, feito para **substituir a planilha `aco
 ## O que o app faz
 
 - **Ciclo de 5 treinos, sem dia fixo:** 1º Empurrar, 2º Puxar, 3º Pernas, 4º Parte superior, 5º Parte inferior. Cada semana do plano = 5 treinos concluídos; a ordem vale mais que o dia da semana.
+- **Encerrar semana antes dos 5 treinos:** se a academia fechar (feriado), a semana acabar ou não der para fazer os treinos restantes, a tela inicial tem a opção **Encerrar semana e avançar**. Os treinos já feitos continuam no histórico (a semana aparece como **Encerrada** no progresso) e o app passa direto para o 1º treino da semana seguinte, mantendo a progressão de carga e a fase do plano.
 - **28 exercícios / 33 posições no plano**, com os 5 treinos completos, **Plano B** (30 min: menos séries e os exercícios principais) e todas as regras do plano na aba **Plano**. Na tela inicial, tocar em qualquer treino abre uma janela só de consulta com os exercícios daquele treino; para treinar, continua valendo **Começar treino**.
 - **Treino em andamento:** registra carga e repetições série a série, com steppers, sugestão de alvo (progressão dupla), desfazer última série, pausa/retomada e rascunho salvo no aparelho.
 - **Editar, duplicar ou apagar qualquer série:** cada série registrada vira um botão. Ao tocar, abre uma janela para ajustar carga e repetições, **salvar**, **duplicar** (cria uma cópia logo depois, mantendo a ordem e somando uma série ao exercício) ou **apagar** (com confirmação; as séries seguintes são renumeradas e o total do exercício nunca fica abaixo do previsto para a fase). Tudo vale para o volume, o histórico e a sincronização.
@@ -31,7 +32,7 @@ PWA pessoal do plano de treino do Pedro, feito para **substituir a planilha `aco
 - **Semana 7 (deload):** mantém a carga da melhor execução, sem aumentar peso, e usa metade das séries.
 - **Séries por fase:** semanas 1–2 → até 2 séries por exercício; semana 7 → metade das séries (arredondada para cima); demais semanas → séries completas do plano.
 - **RIR por fase:** 3–4 (semanas 1–2), 2 (semanas 3–6), 3 (semana 7), 1–2 (semanas 8–12 e depois).
-- **Posição no plano:** `semana = min(12, floor(treinos concluídos / 5) + 1)` e `nº do treino = (concluídos % 5) + 1`, contando treinos completos e Plano B (que contam como o treino numerado do dia e avançam o ciclo). Depois de 60 treinos, o app continua no ciclo de 5 em manutenção.
+- **Posição no plano:** `semana = min(12, floor((treinos concluídos + treinos pulados em semanas encerradas) / 5) + 1)` e `nº do treino = ((concluídos + pulados) % 5) + 1`, contando treinos completos e Plano B (que contam como o treino numerado do dia e avançam o ciclo). Uma semana encerrada antes do fim soma como crédito apenas os treinos que faltavam, sem inventar sessões nem volume. Depois de 60 créditos (12 semanas x 5), o app continua no ciclo de 5 em manutenção.
 - **Primeira vez num exercício:** sem carga sugerida; o app orienta a começar leve e buscar a meta de repetições do plano.
 
 ## Correções em relação à planilha
@@ -78,10 +79,10 @@ npm test           # testes das regras do plano (tsx --test)
 
 O projeto usa um único projeto Supabase:
 
-1. Rode a migração `supabase/migrations/20261219000001_init.sql` no SQL Editor (ou `supabase db push`). Ela cria:
-   - `public.profiles`, `public.workout_sessions`, `public.set_logs`, `public.measurements` e `public.exercise_photos`, com **RLS** (cada conta só enxerga e altera as próprias linhas);
+1. Rode as migrações `supabase/migrations/20261219000001_init.sql` e `supabase/migrations/20261227000001_plan_closures.sql` no SQL Editor (ou `supabase db push`). Elas criam:
+   - `public.profiles`, `public.workout_sessions`, `public.set_logs`, `public.measurements`, `public.exercise_photos` e `public.plan_closures` (semanas encerradas antes dos 5 treinos), com **RLS** (cada conta só enxerga e altera as próprias linhas);
    - o bucket **privado** `exercise-photos` e as políticas de Storage (cada usuário só acessa a própria pasta).
-   - A migração já define `profiles.height_cm` como `numeric(5,1) not null default 175` (altura em cm).
+   - A migração inicial já define `profiles.height_cm` como `numeric(5,1) not null default 175` (altura em cm). Quem já tinha o banco criado só precisa rodar a migração nova de `plan_closures`.
 2. Crie a conta única em **Authentication → Users** (o app não tem cadastro público) e defina uma senha forte.
 3. Configure **Authentication → URL Configuration**:
    - `Site URL`: endereço publicado (ex.: `https://seu-app.vercel.app`);
@@ -128,7 +129,7 @@ tests/
 
 ## Funcionamento offline e sincronização
 
-- **Banco local (IndexedDB `pedro-workout`):** perfis, sessões, séries, medidas, fotos e a fila `outbox`. Cada gravação local e a entrada na fila acontecem na mesma transação, então o app pode ser fechado a qualquer momento sem perder nem “esquecer” de enviar uma alteração.
+- **Banco local (IndexedDB `pedro-workout`):** perfis, sessões, séries, medidas, fotos, encerramentos de semana e a fila `outbox`. Cada gravação local e a entrada na fila acontecem na mesma transação, então o app pode ser fechado a qualquer momento sem perder nem “esquecer” de enviar uma alteração.
 - **Sincronização:** ao abrir o app, quando a internet volta, ao voltar para o app e a cada 45 s, o app envia a fila para o Supabase e baixa o que houver de novo (última escrita ganha, com exclusão lógica via `deleted_at`). O status aparece no topo (“Sincronizado”, “Enviando…”, “Offline · N pendentes”).
 - **Service worker:** pré-cacheia o app inteiro; navegação offline cai no `index.html` em cache. Ao sair uma versão nova, o sw é atualizado e o app recarrega uma única vez.
 - **Fotos da academia:** ficam no IndexedDB do aparelho e são enviadas para `exercise-photos/<seu-uid>/<exercício>-<timestamp>.jpg`. São servidas por URLs assinadas geradas na hora (bucket privado).

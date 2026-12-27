@@ -16,6 +16,7 @@ import type {
   Measurement,
   OutboxEntry,
   PhotoRecord,
+  PlanClosure,
   SetLog,
   WorkoutSession,
 } from './types';
@@ -26,6 +27,7 @@ const ENTITY_ORDER: Record<EntityName, number> = {
   setLogs: 2,
   measurements: 3,
   photos: 4,
+  closures: 5,
 };
 
 const TABLE = {
@@ -34,6 +36,7 @@ const TABLE = {
   setLogs: 'set_logs',
   measurements: 'measurements',
   photos: 'exercise_photos',
+  closures: 'plan_closures',
 } as const;
 
 function errorMessage(error: unknown): string {
@@ -172,6 +175,33 @@ function setLogFromRemote(r: Record<string, unknown>): SetLog {
   };
 }
 
+function closureToRemote(c: PlanClosure, userId: string) {
+  return {
+    id: c.id,
+    user_id: userId,
+    cycle: c.cycle,
+    plan_week: c.planWeek,
+    skipped: c.skipped,
+    closed_at: c.closedAt,
+    created_at: c.createdAt,
+    updated_at: c.updatedAt,
+    deleted_at: c.deletedAt,
+  };
+}
+
+function closureFromRemote(r: Record<string, unknown>): PlanClosure {
+  return {
+    id: r.id as string,
+    cycle: Number(r.cycle ?? 1),
+    planWeek: Number(r.plan_week ?? 1),
+    skipped: Number(r.skipped ?? 0),
+    closedAt: (r.closed_at as string) ?? nowIso(),
+    createdAt: (r.created_at as string) ?? nowIso(),
+    updatedAt: (r.updated_at as string) ?? nowIso(),
+    deletedAt: (r.deleted_at as string | null) ?? null,
+  };
+}
+
 function measurementToRemote(m: Measurement, userId: string) {
   return {
     id: m.id,
@@ -241,6 +271,22 @@ async function pushEntry(userId: string, entry: OutboxEntry): Promise<void> {
       await supabase.from(TABLE.setLogs).upsert(setLogToRemote(local, userId), { onConflict: 'id' }),
       'Série',
     );
+    return;
+  }
+
+  if (entity === 'closures') {
+    const local = await db.closures.get(rowId);
+    if (!local) return;
+    const result = await supabase.from(TABLE.closures).upsert(closureToRemote(local, userId), { onConflict: 'id' });
+    if (result.error) {
+      const message = errorMessage(result.error);
+      const missingTable = /plan_closures|schema cache|does not exist|Could not find the table/i.test(message);
+      throw new Error(
+        missingTable
+          ? 'Encerramento de semana: rode a migração supabase/migrations/20261227000001_plan_closures.sql no Supabase.'
+          : `Encerramento de semana: ${message}`,
+      );
+    }
     return;
   }
 
@@ -366,6 +412,20 @@ async function pullRemote(userId: string): Promise<number> {
       const local = await db.measurements.get(remote.id);
       if (!local || isNewer(remote.updatedAt, local.updatedAt)) {
         await db.measurements.put(remote);
+        changed++;
+      }
+    }
+  }
+
+  // Encerramentos antecipados de semana
+  {
+    const { data, error } = await supabase.from(TABLE.closures).select('*').eq('user_id', userId);
+    if (error) throw new Error(`Encerramentos de semana: ${errorMessage(error)}`);
+    for (const raw of (data ?? []) as Record<string, unknown>[]) {
+      const remote = closureFromRemote(raw);
+      const local = await db.closures.get(remote.id);
+      if (!local || isNewer(remote.updatedAt, local.updatedAt)) {
+        await db.closures.put(remote);
         changed++;
       }
     }

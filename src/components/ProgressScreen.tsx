@@ -64,7 +64,7 @@ import {
   type WeekSummary,
   type WeeksToTarget,
 } from '@/lib/progression';
-import type { LocalProfile, Measurement, SetLog, WorkoutSession } from '@/lib/types';
+import type { LocalProfile, Measurement, PlanClosure, SetLog, WorkoutSession } from '@/lib/types';
 import { BottomSheet } from './BottomSheet';
 import { WeightLine, VolumeBars } from './Charts';
 import { ExerciseImage } from './ExerciseMedia';
@@ -92,6 +92,8 @@ function statusTone(status: WeekStatus): 'accent' | 'outline' | 'danger' | 'neut
   switch (status) {
     case 'Completa':
       return 'accent';
+    case 'Encerrada':
+      return 'outline';
     case 'Parcial':
       return 'outline';
     case 'Perdida':
@@ -193,6 +195,14 @@ function WeekSummaryCard({
                 </div>
               </div>
 
+              {week.closed && week.workouts < WORKOUTS_PER_WEEK && (
+                <p className="week-closed-note">
+                  Semana encerrada antes dos {WORKOUTS_PER_WEEK} treinos: {week.skipped}{' '}
+                  {week.skipped === 1 ? 'treino pulado' : 'treinos pulados'}, mantendo os {week.workouts}{' '}
+                  {week.workouts === 1 ? 'feito' : 'feitos'} no histórico.
+                </p>
+              )}
+
               {weekSessions.length === 0 ? (
                 <p className="week-empty">
                   {isCurrent
@@ -239,16 +249,18 @@ function ResumoTab({
   sessions,
   logs,
   measurements,
+  closures,
   onGoBody,
 }: {
   profile: LocalProfile;
   sessions: WorkoutSession[];
   logs: SetLog[];
   measurements: Measurement[];
+  closures: PlanClosure[];
   onGoBody: () => void;
 }) {
-  const pos = useMemo(() => planPosition(sessions), [sessions]);
-  const weeks = useMemo(() => summarizeWeeks(sessions, logs), [sessions, logs]);
+  const pos = useMemo(() => planPosition(sessions, closures), [sessions, closures]);
+  const weeks = useMemo(() => summarizeWeeks(sessions, logs, closures), [sessions, logs, closures]);
   const totals = useMemo(() => summarizeTotals(weeks), [weeks]);
   const stats = useMemo(() => measurementStats(measurements, profile), [measurements, profile]);
   const completed = useMemo(() => completedSessions(sessions), [sessions]);
@@ -267,7 +279,7 @@ function ResumoTab({
     return map;
   }, [completed]);
 
-  const fullWeeks = weeks.filter((w) => w.workouts >= WORKOUTS_PER_WEEK).length;
+  const fullWeeks = weeks.filter((w) => w.workouts >= WORKOUTS_PER_WEEK || w.closed).length;
   const weekLabel = pos.planFinished ? 'Manutenção' : `Semana ${pos.week} de ${PLAN_WEEKS}`;
   const weekSub = pos.planFinished
     ? `Você concluiu as 12 semanas · ${pos.completedCount} treinos feitos · ciclo ${pos.cycle}`
@@ -316,7 +328,7 @@ function ResumoTab({
           </div>
           <div>
             <span>
-              <CircleCheck size={14} /> Semanas completas
+              <CircleCheck size={14} /> Semanas concluídas
             </span>
             <strong>
               {fullWeeks}
@@ -352,7 +364,7 @@ function ResumoTab({
 
       <ConsistencySection sessions={sessions} />
 
-      <MuscleMapSection sessions={sessions} logs={logs} week={pos.week} />
+      <MuscleMapSection sessions={sessions} logs={logs} week={pos.week} closures={closures} />
 
       <section className="panel projection-panel" aria-labelledby="projection-title">
         <div className="panel-head">
@@ -436,8 +448,8 @@ function ResumoTab({
           <span id="weeks-title">Semana a semana</span>
         </SectionTitle>
         <p className="legend-line">
-          <Pill tone="accent">Completa</Pill> 5 treinos <Pill tone="outline">Parcial</Pill> 2 a 4{' '}
-          <Pill tone="danger">Perdida</Pill> 1
+          <Pill tone="accent">Completa</Pill> 5 treinos <Pill tone="outline">Encerrada</Pill> fechada antes do fim{' '}
+          <Pill tone="outline">Parcial</Pill> 2 a 4 <Pill tone="danger">Perdida</Pill> 1
         </p>
         <div className="week-list">
           {weeks.map((w) => (
@@ -732,12 +744,14 @@ function CorpoTab({
   profile,
   sessions,
   measurements,
+  closures,
 }: {
   profile: LocalProfile;
   sessions: WorkoutSession[];
   measurements: Measurement[];
+  closures: PlanClosure[];
 }) {
-  const pos = useMemo(() => planPosition(sessions), [sessions]);
+  const pos = useMemo(() => planPosition(sessions, closures), [sessions, closures]);
   const stats: MeasurementStats = useMemo(() => measurementStats(measurements, profile), [measurements, profile]);
   const byWeek = useMemo(() => latestMeasurementsByWeek(measurements), [measurements]);
   const [editingWeek, setEditingWeek] = useState<number | null>(null);
@@ -876,8 +890,8 @@ const PHASES: Array<{ label: string; range: string; weeks: number[]; representat
   { label: 'Apertar', range: 'Semanas 8–12', weeks: [8, 9, 10, 11, 12], representative: 8 },
 ];
 
-function PlanoTab({ sessions }: { sessions: WorkoutSession[] }) {
-  const pos = useMemo(() => planPosition(sessions), [sessions]);
+function PlanoTab({ sessions, closures }: { sessions: WorkoutSession[]; closures: PlanClosure[] }) {
+  const pos = useMemo(() => planPosition(sessions, closures), [sessions, closures]);
   const week = pos.week;
   const currentPhase = phaseForWeek(week);
   const [openWorkout, setOpenWorkout] = useState<number | null>(pos.workoutNumber);
@@ -906,7 +920,7 @@ function PlanoTab({ sessions }: { sessions: WorkoutSession[] }) {
         <p className="panel-footnote">
           {pos.planFinished
             ? 'Plano concluído: o app segue em ciclos de 5 treinos, mantendo a progressão.'
-            : `Próximo treino: ${ordinal(pos.workoutNumber)} · ${workoutByNumber(pos.workoutNumber).title}. Sem dia fixo — cumpra os 5 na ordem.`}
+            : `Próximo treino: ${ordinal(pos.workoutNumber)} · ${workoutByNumber(pos.workoutNumber).title}. Sem dia fixo — cumpra os 5 na ordem. Se a semana acabar antes disso, use “Encerrar semana” na tela inicial para avançar mantendo o que já fez.`}
         </p>
       </section>
 
@@ -1079,6 +1093,7 @@ export function ProgressScreen({
   sessions,
   logs,
   measurements,
+  closures = [],
   tab,
   onTabChange,
 }: {
@@ -1086,6 +1101,7 @@ export function ProgressScreen({
   sessions: WorkoutSession[];
   logs: SetLog[];
   measurements: Measurement[];
+  closures?: PlanClosure[];
   tab: ProgressTab;
   onTabChange: (tab: ProgressTab) => void;
 }) {
@@ -1150,11 +1166,14 @@ export function ProgressScreen({
                   sessions={sessions}
                   logs={logs}
                   measurements={measurements}
+                  closures={closures}
                   onGoBody={() => onTabChange('corpo')}
                 />
               )}
-              {tab === 'corpo' && <CorpoTab profile={profile} sessions={sessions} measurements={measurements} />}
-              {tab === 'plano' && <PlanoTab sessions={sessions} />}
+              {tab === 'corpo' && (
+                <CorpoTab profile={profile} sessions={sessions} measurements={measurements} closures={closures} />
+              )}
+              {tab === 'plano' && <PlanoTab sessions={sessions} closures={closures} />}
             </motion.div>
           </AnimatePresence>
         </RubberScroll>

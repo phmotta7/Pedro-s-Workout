@@ -13,7 +13,7 @@ import {
   ordinal,
 } from '@/lib/format';
 import { planPosition, sessionTotals, summarizeWeeks } from '@/lib/progression';
-import type { SetLog, WorkoutSession } from '@/lib/types';
+import type { PlanClosure, SetLog, WorkoutSession } from '@/lib/types';
 import { useBackDismiss } from './BottomSheet';
 import { RubberScroll } from './RubberScroll';
 
@@ -33,12 +33,14 @@ export function CompletionScreen({
   session,
   logs,
   sessions,
+  closures = [],
   onHome,
   onProgress,
 }: {
   session: WorkoutSession;
   logs: SetLog[];
   sessions: WorkoutSession[];
+  closures?: PlanClosure[];
   onHome: () => void;
   onProgress: () => void;
 }) {
@@ -47,15 +49,15 @@ export function CompletionScreen({
 
   const workout = workoutByNumber(session.workoutNumber);
   const totals = useMemo(() => sessionTotals(session, logs), [session, logs]);
-  const pos = useMemo(() => planPosition(sessions), [sessions]);
+  const pos = useMemo(() => planPosition(sessions, closures), [sessions, closures]);
   const weekSummary = useMemo(
-    () => summarizeWeeks(sessions, logs).find((w) => w.week === session.planWeek) ?? null,
-    [sessions, logs, session.planWeek],
+    () => summarizeWeeks(sessions, logs, closures).find((w) => w.week === session.planWeek) ?? null,
+    [sessions, logs, closures, session.planWeek],
   );
   const nextWorkout = workoutByNumber(pos.workoutNumber);
   const duration = session.completedAt ? formatDuration(session.startedAt, session.completedAt) : '—';
   const weekDoneCount = weekSummary?.workouts ?? pos.completedInWeek;
-  const cycleDone = pos.planFinished ? WORKOUTS_PER_WEEK : pos.completedCount % WORKOUTS_PER_WEEK;
+  const cycleDone = pos.planFinished ? WORKOUTS_PER_WEEK : pos.completedInWeek;
   const partial = totals.setsDone < totals.setsPlanned;
 
   return (
@@ -152,7 +154,7 @@ export function CompletionScreen({
               ) : (
                 <>
                   <span className="eyebrow">
-                    SEMANA {String(pos.week).padStart(2, '0')} · {weekDoneCount} DE {WORKOUTS_PER_WEEK} TREINOS
+                    SEMANA {String(session.planWeek).padStart(2, '0')} · {weekDoneCount} DE {WORKOUTS_PER_WEEK} TREINOS
                   </span>
                   <h2>
                     Próximo: {ordinal(pos.workoutNumber)} treino

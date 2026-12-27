@@ -2,7 +2,9 @@
 
 import {
   ArrowRight,
+  CalendarCheck,
   Check,
+  CheckCheck,
   ChevronRight,
   Clock,
   Dumbbell,
@@ -14,7 +16,9 @@ import {
 import { useMemo, useState } from 'react';
 import {
   PLAN_NOTES,
+  PLAN_WEEKS,
   WORKOUTS,
+  WORKOUTS_PER_WEEK,
   effectiveSets,
   exerciseById,
   phaseForWeek,
@@ -39,25 +43,37 @@ import {
   sessionTotals,
   summarizeWeeks,
 } from '@/lib/progression';
-import type { LocalProfile, SetLog, WorkoutKind, WorkoutSession } from '@/lib/types';
+import type { LocalProfile, PlanClosure, SetLog, WorkoutKind, WorkoutSession } from '@/lib/types';
 import { BottomSheet } from './BottomSheet';
 import { CurtainPhoto, ExerciseImage } from './ExerciseMedia';
 import { SyncBadge } from './SyncBadge';
 import { useToast } from './Toast';
 import { BrandMark, MorphIcon, Pill, SectionTitle } from './ui';
 
+interface CloseWeekInfo {
+  week: number;
+  completed: number;
+  remaining: number;
+  nextWeek: number;
+  finishesPlan: boolean;
+}
+
 export function HomeScreen({
   profile,
   sessions,
   logs,
+  closures = [],
   onStart,
   onOpenActive,
+  onCloseWeek,
 }: {
   profile: LocalProfile;
   sessions: WorkoutSession[];
   logs: SetLog[];
+  closures?: PlanClosure[];
   onStart: (kind: WorkoutKind) => Promise<void>;
   onOpenActive: (sessionId: string) => void;
+  onCloseWeek: () => Promise<void>;
 }) {
   const toast = useToast();
   const [planBOpen, setPlanBOpen] = useState(false);
@@ -65,11 +81,14 @@ export function HomeScreen({
   // Número do treino aberto na janela de consulta (mantido ao fechar para a animação de saída).
   const [viewNumber, setViewNumber] = useState<number | null>(null);
   const [viewOpen, setViewOpen] = useState(false);
+  const [closeWeekOpen, setCloseWeekOpen] = useState(false);
+  const [closeWeekInfo, setCloseWeekInfo] = useState<CloseWeekInfo | null>(null);
+  const [closingWeek, setClosingWeek] = useState(false);
 
-  const pos = useMemo(() => planPosition(sessions), [sessions]);
+  const pos = useMemo(() => planPosition(sessions, closures), [sessions, closures]);
   const active = useMemo(() => activeSession(sessions), [sessions]);
   const completed = useMemo(() => completedSessions(sessions), [sessions]);
-  const weeks = useMemo(() => summarizeWeeks(sessions, logs), [sessions, logs]);
+  const weeks = useMemo(() => summarizeWeeks(sessions, logs, closures), [sessions, logs, closures]);
 
   const activeView = active;
   const heroNumber = activeView ? activeView.workoutNumber : pos.workoutNumber;
@@ -126,6 +145,43 @@ export function HomeScreen({
 
   function closeWorkoutInfo() {
     setViewOpen(false);
+  }
+
+  const canCloseWeek =
+    !activeView && !pos.planFinished && pos.completedInWeek > 0 && pos.completedInWeek < WORKOUTS_PER_WEEK;
+  const closeWeekFinishesPlan = pos.cycle >= PLAN_WEEKS;
+  const closeWeekNextWeek = Math.min(PLAN_WEEKS, pos.cycle + 1);
+
+  function openCloseWeek() {
+    haptic(6);
+    setCloseWeekInfo({
+      week: pos.week,
+      completed: pos.completedInWeek,
+      remaining: WORKOUTS_PER_WEEK - pos.completedInWeek,
+      nextWeek: closeWeekNextWeek,
+      finishesPlan: closeWeekFinishesPlan,
+    });
+    setCloseWeekOpen(true);
+  }
+
+  async function confirmCloseWeek() {
+    if (closingWeek || !closeWeekInfo) return;
+    setClosingWeek(true);
+    try {
+      await onCloseWeek();
+      haptic([12, 40, 24]);
+      toast(
+        closeWeekInfo.finishesPlan
+          ? `Semana ${closeWeekInfo.week} encerrada. Plano de 12 semanas concluído — o app segue em manutenção.`
+          : `Semana ${closeWeekInfo.week} encerrada. Próximo: semana ${closeWeekInfo.nextWeek}, 1º treino.`,
+        'success',
+      );
+      setCloseWeekOpen(false);
+    } catch {
+      toast('Não foi possível encerrar a semana agora. Tente de novo.', 'error');
+    } finally {
+      setClosingWeek(false);
+    }
   }
 
   async function start(kind: WorkoutKind) {
@@ -297,6 +353,14 @@ export function HomeScreen({
             );
           })}
         </ol>
+        {canCloseWeek && (
+          <button type="button" className="text-action close-week-action" onClick={openCloseWeek}>
+            <CalendarCheck size={16} />{' '}
+            {closeWeekFinishesPlan
+              ? `Encerrar semana ${pos.week} e concluir o plano`
+              : `Encerrar semana ${pos.week} e avançar para a ${closeWeekNextWeek}`}
+          </button>
+        )}
         <p className="home-note">
           <span className="accent-text">{heroPhase.rir}</span> · {heroPhase.note}
         </p>
@@ -396,6 +460,66 @@ export function HomeScreen({
             )}
           </button>
         </div>
+      </BottomSheet>
+
+      <BottomSheet
+        open={closeWeekOpen}
+        onClose={() => {
+          if (!closingWeek) setCloseWeekOpen(false);
+        }}
+        dismissible={!closingWeek}
+        eyebrow={
+          closeWeekInfo
+            ? `SEMANA ${String(closeWeekInfo.week).padStart(2, '0')} · ${closeWeekInfo.completed} DE ${WORKOUTS_PER_WEEK} TREINOS`
+            : 'ENCERRAR SEMANA'
+        }
+        title={closeWeekInfo ? `Encerrar a semana ${closeWeekInfo.week}?` : 'Encerrar semana'}
+      >
+        {closeWeekInfo && (
+          <>
+            <p className="sheet-lead">
+              A academia fechou, a semana acabou ou não vai dar para fazer{' '}
+              {closeWeekInfo.remaining === 1 ? 'o último treino' : `os outros ${closeWeekInfo.remaining} treinos`}?
+              Encerrar agora mantém {closeWeekInfo.completed === 1 ? 'o treino feito' : `os ${closeWeekInfo.completed} treinos feitos`}{' '}
+              no histórico e{' '}
+              {closeWeekInfo.finishesPlan
+                ? 'conclui as 12 semanas do plano. O app passa para a manutenção.'
+                : `avança direto para a semana ${closeWeekInfo.nextWeek} · 1º treino (${workoutByNumber(1).title}).`}
+            </p>
+            <p className="sheet-note">
+              {closeWeekInfo.remaining === 1
+                ? 'O treino que falta não conta como feito.'
+                : `Os ${closeWeekInfo.remaining} treinos que faltam não contam como feitos.`}{' '}
+              A progressão de carga e a fase continuam pela semana{' '}
+              {closeWeekInfo.finishesPlan ? PLAN_WEEKS : closeWeekInfo.nextWeek}. Essa ação não pode ser desfeita.
+            </p>
+            <div className="sheet-footer">
+              <button
+                type="button"
+                className="btn btn-secondary btn-block"
+                onClick={() => setCloseWeekOpen(false)}
+                disabled={closingWeek}
+              >
+                Continuar na semana {closeWeekInfo.week}
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-block"
+                onClick={() => void confirmCloseWeek()}
+                disabled={closingWeek}
+              >
+                {closingWeek ? (
+                  <LoaderCircle size={20} className="spin" />
+                ) : (
+                  <CheckCheck size={20} strokeWidth={2.6} />
+                )}
+                {closeWeekInfo.finishesPlan
+                  ? 'Encerrar e concluir o plano'
+                  : `Encerrar e ir para a semana ${closeWeekInfo.nextWeek}`}
+              </button>
+            </div>
+          </>
+        )}
       </BottomSheet>
 
       <BottomSheet

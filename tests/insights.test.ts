@@ -9,7 +9,7 @@ import {
   muscleBalance,
   type MuscleId,
 } from '../src/lib/muscles';
-import type { SetLog, WorkoutSession } from '../src/lib/types';
+import type { PlanClosure, SetLog, WorkoutSession } from '../src/lib/types';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -242,6 +242,43 @@ describe('mapa muscular (muscles.ts)', () => {
     assert.deepEqual(
       currentCycleSessions(withJunk).map((s) => s.id),
       ['c-7', 'c-6'],
+    );
+  });
+
+  it('ciclo atual reinicia quando a semana é encerrada antes dos 5 treinos', () => {
+    const week1 = [1, 2, 3].map((n) =>
+      makeSession({
+        id: `w1-${n}`,
+        workoutNumber: n,
+        planWeek: 1,
+        completedAt: localIso(2026, 11, n, 10),
+        updatedAt: localIso(2026, 11, n, 10),
+      }),
+    );
+    const closure: PlanClosure = {
+      id: 'close-w1',
+      cycle: 1,
+      planWeek: 1,
+      skipped: 2,
+      closedAt: localIso(2026, 11, 4, 10),
+      createdAt: localIso(2026, 11, 4, 10),
+      updatedAt: localIso(2026, 11, 4, 10),
+      deletedAt: null,
+    };
+
+    // Semana 1 encerrada: o ciclo atual começa vazio na semana 2.
+    assert.deepEqual(currentCycleSessions(week1, [closure]), []);
+
+    const firstOfWeek2 = makeSession({
+      id: 'w2-1',
+      workoutNumber: 1,
+      planWeek: 2,
+      completedAt: localIso(2026, 11, 5, 10),
+      updatedAt: localIso(2026, 11, 5, 10),
+    });
+    assert.deepEqual(
+      currentCycleSessions([...week1, firstOfWeek2], [closure]).map((s) => s.id),
+      ['w2-1'],
     );
   });
 

@@ -13,6 +13,7 @@ import {
 import type {
   LocalProfile,
   Measurement,
+  PlanClosure,
   SessionExercise,
   SetLog,
   WorkoutKind,
@@ -165,18 +166,30 @@ export interface PlanPosition {
   planFinished: boolean;
   cycle: number;
   completedInWeek: number;
+  /** Treinos pulados por semanas encerradas antes dos 5 treinos. */
+  skippedCount: number;
 }
 
-/** A "semana" é um ciclo de 5 treinos concluídos; não existe dia fixo. */
-export function planPosition(sessions: WorkoutSession[]): PlanPosition {
+/**
+ * A "semana" é um ciclo de 5 treinos; não existe dia fixo. Quando uma semana é
+ * encerrada antes dos 5 treinos (ex.: feriado), os treinos que faltaram contam como
+ * crédito para avançar o ciclo, mas `completedCount` continua contando só os feitos.
+ */
+export function planPosition(sessions: WorkoutSession[], closures: PlanClosure[] = []): PlanPosition {
   const count = completedSessions(sessions).length;
-  const cycle = Math.floor(count / WORKOUTS_PER_WEEK) + 1;
+  const skipped = closures
+    .filter((c) => !c.deletedAt)
+    .reduce((sum, c) => sum + c.skipped, 0);
+  const credited = count + skipped;
+  const cycle = Math.floor(credited / WORKOUTS_PER_WEEK) + 1;
+  const completedInWeek = credited % WORKOUTS_PER_WEEK;
   return {
     week: Math.min(PLAN_WEEKS, cycle),
-    workoutNumber: (count % WORKOUTS_PER_WEEK) + 1,
+    workoutNumber: completedInWeek + 1,
     completedCount: count,
-    completedInWeek: count % WORKOUTS_PER_WEEK,
-    planFinished: count >= PLAN_WEEKS * WORKOUTS_PER_WEEK,
+    completedInWeek,
+    skippedCount: skipped,
+    planFinished: credited >= PLAN_WEEKS * WORKOUTS_PER_WEEK,
     cycle,
   };
 }
@@ -205,7 +218,7 @@ export function sessionTotals(
   };
 }
 
-export type WeekStatus = '—' | 'Completa' | 'Parcial' | 'Perdida';
+export type WeekStatus = '—' | 'Completa' | 'Encerrada' | 'Parcial' | 'Perdida';
 
 export interface WeekSummary {
   week: number;
@@ -215,10 +228,24 @@ export interface WeekSummary {
   avgSleep: number | null;
   avgEnergy: number | null;
   status: WeekStatus;
+  /** true quando a semana foi encerrada manualmente antes dos 5 treinos. */
+  closed: boolean;
+  /** Treinos pulados no encerramento antecipado (0 quando não houve). */
+  skipped: number;
 }
 
-export function summarizeWeeks(sessions: WorkoutSession[], logs: SetLog[]): WeekSummary[] {
+export function summarizeWeeks(
+  sessions: WorkoutSession[],
+  logs: SetLog[],
+  closures: PlanClosure[] = [],
+): WeekSummary[] {
   const completed = completedSessions(sessions);
+  const closureByCycle = new Map<number, PlanClosure>();
+  for (const c of closures) {
+    if (c.deletedAt) continue;
+    const prev = closureByCycle.get(c.cycle);
+    if (!prev || c.updatedAt.localeCompare(prev.updatedAt) > 0) closureByCycle.set(c.cycle, c);
+  }
   const out: WeekSummary[] = [];
 
   for (let week = 1; week <= PLAN_WEEKS; week++) {
@@ -232,6 +259,18 @@ export function summarizeWeeks(sessions: WorkoutSession[], logs: SetLog[]): Week
     const sleeps = mine.map((s) => s.sleepHours).filter((v): v is number => v != null);
     const energies = mine.map((s) => s.energy).filter((v): v is number => v != null);
     const workouts = mine.length;
+    const closure = closureByCycle.get(week) ?? null;
+    const closed = closure != null;
+    const status: WeekStatus =
+      workouts >= WORKOUTS_PER_WEEK
+        ? 'Completa'
+        : closed
+          ? 'Encerrada'
+          : workouts === 0
+            ? '—'
+            : workouts >= 2
+              ? 'Parcial'
+              : 'Perdida';
     out.push({
       week,
       workouts,
@@ -239,7 +278,9 @@ export function summarizeWeeks(sessions: WorkoutSession[], logs: SetLog[]): Week
       volume,
       avgSleep: sleeps.length ? sleeps.reduce((a, b) => a + b, 0) / sleeps.length : null,
       avgEnergy: energies.length ? energies.reduce((a, b) => a + b, 0) / energies.length : null,
-      status: workouts === 0 ? '—' : workouts >= WORKOUTS_PER_WEEK ? 'Completa' : workouts >= 2 ? 'Parcial' : 'Perdida',
+      status,
+      closed,
+      skipped: closure?.skipped ?? 0,
     });
   }
   return out;

@@ -4,7 +4,7 @@
  */
 import { WORKOUTS, effectiveSets } from './catalog';
 import { completedSessions, planPosition, round1 } from './progression';
-import type { SetLog, WorkoutSession } from './types';
+import type { PlanClosure, SetLog, WorkoutSession } from './types';
 
 export type MuscleId =
   | 'peito'
@@ -103,8 +103,11 @@ function accumulate(
 }
 
 /** Treinos concluídos do ciclo/semana atual (os últimos `completedInWeek`). */
-export function currentCycleSessions(sessions: WorkoutSession[]): WorkoutSession[] {
-  return completedSessions(sessions).slice(0, planPosition(sessions).completedInWeek);
+export function currentCycleSessions(
+  sessions: WorkoutSession[],
+  closures: PlanClosure[] = [],
+): WorkoutSession[] {
+  return completedSessions(sessions).slice(0, planPosition(sessions, closures).completedInWeek);
 }
 
 /**
@@ -113,7 +116,12 @@ export function currentCycleSessions(sessions: WorkoutSession[]): WorkoutSession
  *  - feito: séries registradas nos treinos concluídos do ciclo atual, atribuídas ao
  *    exercício realmente executado (`performedId`), então trocas contam no músculo certo.
  */
-export function muscleBalance(sessions: WorkoutSession[], logs: SetLog[], week: number): MuscleBalanceRow[] {
+export function muscleBalance(
+  sessions: WorkoutSession[],
+  logs: SetLog[],
+  week: number,
+  closures: PlanClosure[] = [],
+): MuscleBalanceRow[] {
   const acc = Object.fromEntries(
     MUSCLE_GROUPS.map((g) => [g.id, { setsDone: 0, setsPlanned: 0, volumeKg: 0 }]),
   ) as Record<MuscleId, { setsDone: number; setsPlanned: number; volumeKg: number }>;
@@ -126,7 +134,7 @@ export function muscleBalance(sessions: WorkoutSession[], logs: SetLog[], week: 
     }
   }
 
-  const cycleIds = new Set(currentCycleSessions(sessions).map((s) => s.id));
+  const cycleIds = new Set(currentCycleSessions(sessions, closures).map((s) => s.id));
   for (const log of logs) {
     if (log.deletedAt || !cycleIds.has(log.sessionId)) continue;
     const credit = creditFor(log.performedId) ?? creditFor(log.exerciseId);
